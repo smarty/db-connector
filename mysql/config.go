@@ -33,13 +33,12 @@ func New(options ...option) (*sql.DB, error) {
 	encryption := "plaintext"
 	if config.TLSConfig != nil {
 		encryption = "encrypted"
-		driverConfig.TLSConfig = strconv.FormatInt(config.TLSIdentifier, 10)
-		_ = mysql.RegisterTLSConfig(driverConfig.TLSConfig, config.TLSConfig)
+		driverConfig.TLS = config.TLSConfig.Clone() // never alter the caller's configuration
 	}
 
 	network := driverConfig.Net
 	if config.Dialer != nil {
-		driverConfig.Net = strconv.FormatInt(config.TLSIdentifier, 10)
+		driverConfig.Net = strconv.FormatInt(config.DialerIdentifier, 10)
 		var opened uint32
 
 		mysql.RegisterDialContext(driverConfig.Net, func(ctx context.Context, address string) (net.Conn, error) {
@@ -76,7 +75,6 @@ func New(options ...option) (*sql.DB, error) {
 
 type configuration struct {
 	TLSConfig                *tls.Config
-	TLSIdentifier            int64
 	Dialer                   Dialer
 	DialerIdentifier         int64
 	Name                     string
@@ -91,11 +89,6 @@ type configuration struct {
 func (singleton) TLS(value *tls.Config) option {
 	return func(this *configuration) {
 		this.TLSConfig = value
-		if value != nil {
-			this.TLSIdentifier = time.Now().UTC().UnixNano()
-		} else {
-			this.TLSIdentifier = 0
-		}
 	}
 }
 func (singleton) Dialer(value Dialer) option {
