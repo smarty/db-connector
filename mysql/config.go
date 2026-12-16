@@ -30,10 +30,18 @@ func New(options ...option) (*sql.DB, error) {
 
 	_ = mysql.SetLogger(config.Logger)
 
+	if config.MinimumTLSVersion != tls.VersionTLS12 && config.MinimumTLSVersion != tls.VersionTLS13 {
+		return nil, fmt.Errorf("unable to establish MySQL database handle: the minimum TLS version [%s] is neither TLS 1.2 nor TLS 1.3", tls.VersionName(config.MinimumTLSVersion))
+	}
+
 	encryption := "plaintext"
 	if config.TLSConfig != nil {
-		encryption = "encrypted"
 		driverConfig.TLS = config.TLSConfig.Clone() // never alter the caller's configuration
+		driverConfig.TLS.MinVersion = max(driverConfig.TLS.MinVersion, config.MinimumTLSVersion)
+		if driverConfig.TLS.MaxVersion != 0 && driverConfig.TLS.MaxVersion < driverConfig.TLS.MinVersion {
+			return nil, fmt.Errorf("unable to establish MySQL database handle: the TLS configuration caps the version at [%s], below the minimum [%s]", tls.VersionName(driverConfig.TLS.MaxVersion), tls.VersionName(driverConfig.TLS.MinVersion))
+		}
+		encryption = tls.VersionName(driverConfig.TLS.MinVersion) + " or later"
 	}
 
 	network := driverConfig.Net
@@ -75,6 +83,7 @@ func New(options ...option) (*sql.DB, error) {
 
 type configuration struct {
 	TLSConfig                *tls.Config
+	MinimumTLSVersion        uint16
 	Dialer                   Dialer
 	DialerIdentifier         int64
 	Name                     string
@@ -90,6 +99,13 @@ func (singleton) TLS(value *tls.Config) option {
 	return func(this *configuration) {
 		this.TLSConfig = value
 	}
+}
+
+// MinimumTLSVersion sets the lowest TLS version an encrypted connection may negotiate: tls.VersionTLS13 (the default)
+// or tls.VersionTLS12. It never lowers a higher MinVersion set in the TLS configuration, and it has no effect on a
+// plaintext connection.
+func (singleton) MinimumTLSVersion(value uint16) option {
+	return func(this *configuration) { this.MinimumTLSVersion = value }
 }
 func (singleton) Dialer(value Dialer) option {
 	return func(this *configuration) {
@@ -180,6 +196,7 @@ func (singleton) apply(options ...option) option {
 func (singleton) defaults(options ...option) []option {
 	return append([]option{
 		Options.TLS(nil),
+		Options.MinimumTLSVersion(tls.VersionTLS13),
 		Options.Dialer(nil),
 		Options.Name("default-mysql-pool"),
 		Options.Username("root"),
